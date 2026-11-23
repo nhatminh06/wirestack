@@ -11,13 +11,14 @@ receive reassembly with duplicate/overlap trimming, RTT measurement with
 an adaptive SRTT/RTTVAR/RTO estimator driving timeout-based
 retransmission of SYN-ACK/data/FIN, duplicate-ACK fast retransmit,
 NewReno-style partial-ACK recovery, and a bounded segment-granular SACK
-scoreboard (SACK-Permitted negotiated only from the peer's SYN -- see
+scoreboard (SACK-Permitted negotiated from the peer's SYN or SYN-ACK -- see
 "Selective acknowledgment (SACK) and NewReno recovery"), a deterministic
 zero-window persist probe, passive/active/simultaneous close (with FIN
 deferred until all queued application bytes enter sequence space) and a
 deterministic TIME_WAIT, and acceptable-inbound-RST/closed-port-RST
-handling, over IPv4, on a single fixed listening port (8080). No active
-open, no DSACK, no SACK reneging recovery beyond clearing marks on RTO,
+handling, over IPv4, with passive listening on port 8080 and active open
+to a configured peer. No TCP simultaneous open, no DSACK, no SACK reneging
+recovery beyond clearing marks on RTO,
 no RFC 6675 pipe algorithm, no CUBIC/BBR, no ECN, no timestamps. Port
 8080 hosts the minimal HTTP/1.0 demonstration described in
 [docs/http.md](http.md), not a raw byte echo -- this file covers only
@@ -29,8 +30,8 @@ numbers, flags, window size, urgent pointer, and the raw `options` and
 derived/validated wire values, the same pattern already used for
 `Ipv4Packet` and `UdpDatagram`. Options are preserved verbatim on every
 parsed segment; `parseTcpOptions` (`tcp.hpp`/`tcp.cpp`) is a separate,
-stateless byte-level scan applied only to a bare SYN's options during
-connection creation -- see "TCP options" below.
+stateless byte-level scan applied to handshake options and established-state
+SACK options -- see "TCP options" below.
 
 ## TCP options
 
@@ -53,11 +54,11 @@ safely skipped using its own declared length without being interpreted.
 No index ever advances past `options.size()`. See "Selective
 acknowledgment (SACK) and NewReno recovery" for SACK negotiation and
 established-state SACK block handling; the negotiation description
-below covers only MSS and Window Scale, unchanged from before this
-milestone.
+below covers passive-open MSS and Window Scale.
 
-Negotiation happens exactly once, in `handle()`'s bare-SYN branch, from
-that SYN's own `parseTcpOptions` result:
+For passive open, negotiation happens exactly once in `handle()`'s bare-SYN
+branch, from that SYN's own `parseTcpOptions` result. Active-open SYN-ACK
+negotiation is described under "TCP active open":
 
 - A parse error produces no connection, no SYN-ACK, and no RST -- the
   segment is simply dropped.
@@ -89,6 +90,7 @@ first applies starting with the handshake's own completing ACK.
 
 ```text
 (no entry) --SYN--> SYN_RECEIVED --valid ACK--> ESTABLISHED
+(no entry) --beginConnect--> SYN_SENT --valid SYN-ACK--> ESTABLISHED
 
 ESTABLISHED --app FIN--> FIN_WAIT_1 --ACK of FIN--> FIN_WAIT_2 --peer FIN--> TIME_WAIT
 FIN_WAIT_1 --peer FIN (not ACKing local FIN)--> CLOSING --ACK of FIN--> TIME_WAIT
@@ -104,7 +106,7 @@ LISTEN is implicit: a connection key with no table entry is either
 unbound or simply hasn't received a SYN yet. No `TcpState::Listen` or
 `TcpState::Closed` tombstone object is stored -- a connection that closes
 cleanly or resets is erased from the table, not marked closed. `TcpState`
-has eight values: `SynReceived`, `Established`, `FinWait1`, `FinWait2`,
+has nine values: `SynSent`, `SynReceived`, `Established`, `FinWait1`, `FinWait2`,
 `CloseWait`, `Closing`, `LastAck`, `TimeWait`.
 
 ## Checksum behavior
@@ -143,12 +145,11 @@ numbers.
 
 ### Initial sequence number
 
-Wirestack's local ISN comes from a small incrementing counter internal to
-`TcpConnectionTable`, isolated behind one private method
-(`nextIsn()`). This is explicitly **not** a secure or RFC 6528-style ISN
-generator -- it exists only to give each connection a distinct,
-deterministic starting sequence number for testing, and can be replaced
-later without touching handshake logic.
+`TcpConnectionTable::nextIsn()` obtains each local ISN from Linux
+`getrandom()`. If random bytes cannot be read, or the result repeats the
+previous ISN, connection creation fails.
+Tests can inject a deterministic ISN source; the runtime uses the system
+source. This does not claim RFC 6528-style ISN generation.
 
 ### Window field
 
@@ -539,8 +540,9 @@ ArpCache/timer path and is not subject to this failure mode.
 ## Congestion control
 
 An educational Reno-style model: Slow Start, Congestion Avoidance,
-duplicate-ACK fast retransmit, and classic fast recovery. Explicitly not
-implemented: NewReno partial-ACK recovery, SACK, PRR, CUBIC, BBR, ECN,
+duplicate-ACK fast retransmit, NewReno-style partial-ACK recovery, and a
+bounded segment-granular SACK scoreboard. Explicitly not implemented: PRR,
+CUBIC, BBR, ECN,
 limited transmit, congestion-window validation after idle, ACK pacing.
 This is a deliberate approximation for this educational stack, not a
 claim of full or RFC-compliant Reno.
@@ -747,9 +749,9 @@ SACK reneging recovery beyond clearing marks on RTO.
 
 ### Negotiation
 
-SACK is negotiated only from the peer's initial SYN, decided once and
-never touched again -- the same one-time-SYN-only pattern as MSS and
-Window Scale. `parseTcpOptions` additionally recognizes kind 4
+SACK is negotiated from the peer's initial SYN (passive open) or SYN-ACK
+(active open), decided once and never touched again, like MSS and Window
+Scale. `parseTcpOptions` additionally recognizes kind 4
 (SACK-Permitted, `length == 2`, otherwise `InvalidSackPermittedLength`; a
 second occurrence is `DuplicateSackPermitted`) and kind 5 (SACK,
 `length` one of `{10, 18, 26, 34}` for 1-4 blocks, otherwise

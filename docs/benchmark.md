@@ -1,8 +1,14 @@
 # Reproducible TCP benchmark
 
-This benchmark measures the existing 12,103-byte `/sack-test` HTTP/1.0
-response. It is a short-transfer latency and per-transfer goodput benchmark,
-not a sustained-throughput benchmark.
+This benchmark measures the `/sack-test` HTTP/1.0 response with a 12,000-byte
+body. The current Python baseline response is 12,102 bytes including headers;
+the C++ response serializer emits the same headers and body. The harness's
+`environment.txt` metadata hard-codes `payload_bytes=12103`, one byte too
+high for the current response. Historical raw evidence is not available here
+to check that run's recorded byte counts. This is a short-transfer latency
+and per-transfer goodput benchmark, not a sustained-throughput benchmark.
+The results below are a historical
+October 18, 2026 run, not measurements from the current checkout.
 
 ## Reproduce
 
@@ -30,10 +36,15 @@ counts can be reduced for harness debugging with `WS_BENCH_REPETITIONS` and
 - Compiler: GCC 16.2.1, C++20
 - CMake: 4.4.4
 - Build: default project Debug configuration, existing warning flags
-- Source revision: `affba42` plus the uncommitted Milestones 1-6 changes
+- Source revision: `affba42` plus uncommitted Milestones 1-6 changes; no
+  complete patch or clean source revision is recorded here, so the exact
+  historical source cannot be reconstructed from a clean checkout alone
 - Evidence: `/tmp/wirestack-integration.8ZZC2t`
 
-No CPU pinning, frequency locking, or exclusive-host reservation was used.
+The current harness can be run from a clean checkout on a suitable Linux
+host, but doing so measures the current source and environment, not an exact
+reproduction of the historical run. No CPU pinning, frequency locking, or
+exclusive-host reservation was used.
 Results therefore describe this run, not a stable hardware limit.
 
 ## Topology and workload

@@ -66,5 +66,3 @@ line.
 - No 802.1Q VLAN tag handling: the parser reads a fixed 14-byte header; a
   tagged frame's EtherType field will read as `0x8100` and be treated as an
   unknown EtherType rather than unwrapped.
-- No IPv4 packet handling yet — see [docs/arp.md](arp.md) for what ARP
-  support currently exists.

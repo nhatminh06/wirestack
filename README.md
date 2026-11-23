@@ -1,145 +1,57 @@
-# wirestack
+# WireStack
 
-A userspace TCP/IP network stack in C++20, built from a Linux TAP device up
-through Ethernet, ARP, IPv4, ICMP, UDP, TCP, and a minimal HTTP server. This
-is a learning project: the goal is understanding the protocols by
-implementing them, not feature completeness or performance.
+WireStack is an educational C++20 userspace TCP/IP stack that reads and writes Ethernet frames through Linux TAP. I built it to understand packet processing, TCP reliability and congestion control, and how a custom stack interacts with Linux peers. It implements a small HTTP server and client to exercise the protocols end to end; it is not a production stack or an RFC-complete implementation.
+
+## Key capabilities
+
+| Layer | Implemented behavior |
+| --- | --- |
+| Ethernet II | Frame parsing, serialization, and protocol dispatch |
+| Linux TAP | Userspace frame I/O through a TAP interface |
+| ARP | Requests, replies, bounded neighbor cache, and outbound resolution |
+| IPv4 | Header validation, checksums, and local unfragmented delivery |
+| ICMP | Echo request and reply |
+| UDP | Datagram checksums and a port 9000 echo endpoint |
+| TCP | Passive and active open; connection states; sequence and ACK tracking; bounded send and receive buffers; out-of-order reassembly; flow control; retransmission with adaptive RTO; Reno/NewReno-style congestion control; segment-granular SACK recovery; orderly close and resets |
+| DNS | Bounded UDP A-record lookup for the HTTP client |
+| HTTP/1.0 | GET server and outbound client with bounded parsers |
 
 ## Architecture
 
-![Wirestack system architecture](architecture.png)
+![WireStack architecture](architecture.png)
 
-Incoming frames are parsed and validated at each protocol boundary before
-dispatch. The event loop owns the ARP cache, TCP connection table, DNS state,
-and HTTP sessions; after packet handling it advances neighbor resolution, DNS,
-TCP retransmission, persist, and connection-lifecycle timers. Outbound packets
-use the same protocol serializers in the reverse direction and are written to
-the TAP device.
+The single-threaded event loop reads TAP frames, validates Ethernet and IPv4, then dispatches ARP, ICMP, UDP, or TCP. TCP keeps per-connection state; HTTP sessions and DNS lookup state live above the transport. Outbound packets pass through the relevant protocol serializers and return to TAP. The loop also advances ARP resolution, DNS, retransmission, persist, and connection-lifecycle timers.
 
-## Status
+## Implementation highlights
 
-| Protocol    | Status                                                          |
-|-------------|-------------------------------------------------------------------|
-| Ethernet II | implemented                                                       |
-| TAP I/O     | implemented                                                       |
-| ARP         | bounded cache and outbound neighbor resolution                    |
-| IPv4        | implemented: local, unfragmented, base-header only                |
-| ICMP Echo   | implemented                                                       |
-| UDP         | implemented: basic unicast + built-in echo endpoint                |
-| TCP         | passive and active open, bounded state, retransmission, Reno/NewReno, SACK, and orderly/reset close; see [docs/tcp.md](docs/tcp.md) |
-| HTTP        | minimal HTTP/1.0 GET server and client; see [docs/http.md](docs/http.md) |
-| DNS         | bounded UDP A-record lookup for the HTTP client; see [docs/dns.md](docs/dns.md) |
+- **TCP reliability:** The connection table handles handshakes, ACK and sequence tracking, bounded application sends, out-of-order receive reassembly, retransmission, and FIN/RST transitions. RTT samples feed an adaptive retransmission timeout.
+- **Congestion control and SACK:** A Reno-style congestion window gates new data alongside the peer's receive window. Duplicate ACKs trigger fast recovery; NewReno-style partial ACKs and a bounded, segment-granular SACK scoreboard guide retransmissions. This is an educational subset, not full RFC 6675 recovery.
+- **Linux interoperability:** An isolated user/network namespace harness connects real Linux clients over veth, bridge, and TAP. It injects exact loss and reordering with `tc` and retains packet captures and decoded traces.
 
-- `MacAddress` / `Ipv4Address`: parsing, formatting, equality
-- Ethernet II frame parsing and serialization
-- Linux TAP device I/O (`wirestack::TapDevice`): open, read, write
-- ARP request/reply parsing and serialization, request handling, bounded cache
-  entries with expiration, and timer-driven outbound neighbor resolution
-- IPv4 header parsing/serialization/checksum, local-delivery filtering
-- ICMP Echo Request/Reply parsing, serialization, and checksum
-- UDP datagram parsing/serialization with the IPv4 pseudo-header checksum, a
-  minimal `UdpEndpointTable`, and a built-in echo endpoint on port 9000
-- TCP segment parsing/serialization with the IPv4 pseudo-header checksum, a
-  4-tuple `TcpConnectionTable`, a passive handshake (LISTEN implicit /
-  SYN_RECEIVED / ESTABLISHED) that parses and negotiates a SYN's MSS,
-  Window Scale, and SACK-Permitted options (IPv4 default 536-byte MSS
-  fallback, Window Scale clamped to 14, all fixed for the connection's
-  lifetime), sequence-space
-  tracking, a bounded (262144-byte) per-connection application send
-  buffer with atomic enqueue/backpressure and FIFO ordering across
-  enqueue calls, scheduled by every ACK/window update into
-  effective-MSS-bounded segments (sized to the negotiated peer MSS,
-  capped at 128 segments per scheduling pass) gated by both the peer send
-  window and the congestion window, bounded out-of-order receive
-  reassembly (first-arrival-wins overlap trimming, a
-  262140-byte/128-fragment internal bound, out-of-order FIN retention)
-  with a dynamically advertised, correctly scaled-when-negotiated receive
-  window, cumulative and partial ACK processing with matching send-buffer
-  capacity release, RTT sampling with Karn's rule (triggered by either a
-  timeout or a duplicate-ACK fast retransmit) feeding an adaptive
-  SRTT/RTTVAR/RTO estimator (1s/60s bounds) that drives timeout-based
-  retransmission of SYN-ACK/data/FIN with cumulative/partial ACK
-  retirement, a per-connection Reno-style congestion window (initial
-  window sized from the negotiated MSS, Slow Start, Congestion Avoidance,
-  precise duplicate-ACK classification, third-duplicate-ACK fast
-  retransmit, NewReno-style partial-ACK recovery, a bounded
-  segment-granular SACK scoreboard used to skip already-acknowledged
-  segments during selective retransmission when SACK was negotiated, and
-  timeout congestion collapse, all gating new application data alongside
-  the peer's advertised window), a deterministic zero-window persist
-  probe (1s-60s exponential backoff,
-  narrowly scoped to unsent data with no sequence space outstanding),
-  passive/active/simultaneous close
-  (FinWait1/FinWait2/CloseWait/Closing/LastAck, FIN deferred until all
-  queued application bytes enter sequence space) with a deterministic
-  60-second TIME_WAIT, acceptable-inbound-RST handling, and closed-port
-  RST generation
-- A bounded, stateless HTTP/1.0 request parser (`wirestack::http`) layered
-  above TCP: GET-only, `/` -> 200 with a fixed body, `/sack-test` -> 200
-  with a deterministic 12,000-byte integration body, any other valid path
-  -> 404, unsupported method -> 405, unsupported version -> 505,
-  malformed/oversized/incomplete-at-EOF requests -> 400; one request per
-  connection, response and close sent through the existing TCP
-  retransmission/FIN machinery
-- `wirestack` executable: opens a TAP interface with a configured local
-  IPv4/MAC, decodes incoming Ethernet frames, answers ARP requests, ICMP
-  Echo Requests, UDP datagrams to its echo endpoint, and serves the
-  HTTP/1.0 demonstration on its TCP listening port
-- `tools/tap_send`: writes one fixed Ethernet frame out through a TAP
-  interface, to verify the transmit path
+## Build and quick start
 
-See [docs/tap.md](docs/tap.md), [docs/arp.md](docs/arp.md),
-[docs/ipv4.md](docs/ipv4.md), [docs/icmp.md](docs/icmp.md),
-[docs/udp.md](docs/udp.md), [docs/tcp.md](docs/tcp.md), and
-[docs/http.md](docs/http.md) for setup, permissions, and manual
-single-command checks. [docs/interoperability.md](docs/interoperability.md)
-documents an automated, isolated-namespace harness
-(`tools/integration/run.sh`) that reproducibly proves ARP resolution,
-ICMP echo, UDP echo, a real TCP handshake, a real `curl --http1.0`
-request, ordinary and reset connection close, HTTP response timeout
-retransmission, SYN-ACK loss recovery, and out-of-order TCP segment
-delivery with receiver-side SACK generation and sender-side multi-segment
-SACK recovery, all against a real Linux kernel client with packet-capture
-evidence.
-
-[docs/benchmark.md](docs/benchmark.md) documents the reproducible short-transfer
-benchmark, its Linux TCP baseline, exact-loss/reordering scenarios, recorded
-results, and comparison limitations.
-
-Not implemented: TCP simultaneous open, a general ephemeral-port
-allocator, DSACK, RFC 6675 pipe-based recovery, PRR,
-Limited Transmit/CUBIC/BBR/ECN/timestamps (persist is implemented, but
-only for the narrow no-outstanding-data case; SACK coverage is
-segment-granular, not sub-range, and reneging recovery beyond clearing
-the scoreboard on RTO is not implemented -- see docs/tcp.md),
-HTTP/1.1/keep-alive/pipelining/request bodies/chunked encoding/TLS, a
-general-purpose or RFC-complete DNS resolver (see docs/dns.md: A/IN over
-UDP only, one configured server, one question, no CNAME following, no
-AAAA, no caching, no EDNS, no DNSSEC, no DNS over TCP), IPv4 options,
-fragmentation, routing.
-
-## Structure
-
-```
-include/wirestack/   public headers
-src/                  implementation, wirestack executable
-tests/                unit tests (CTest, no external test framework)
-tools/                command-line utilities (tap_send)
-tools/bench/          isolated Wirestack/Linux TCP benchmark
-tools/integration/    isolated-namespace Linux interoperability harness
-fuzz/                 optional Clang/libFuzzer parser targets and seed corpora
-docs/                 protocol notes
-```
-
-## Build
+On Linux, install a C++20 compiler, CMake 3.20+, and build tools. TAP access requires `CAP_NET_ADMIN` in the relevant network namespace (typically root for a host TAP device).
 
 ```bash
 cmake -S . -B build
 cmake --build build -j
 ctest --test-dir build --output-on-failure
+sudo ./build/wirestack wire0 10.0.0.2 02:00:00:00:00:02
 ```
 
-With AddressSanitizer and UndefinedBehaviorSanitizer:
+The last command starts the default passive HTTP server on port 8080. Configure the host side of `wire0` as shown in [TAP setup](docs/tap.md), then use the [HTTP/1.0 curl example](docs/http.md). For an automated end-to-end test, use the isolated harness below. Full TAP integration runs on Linux, not natively on macOS.
+
+## Verification
+
+CTest covers parsers, protocol packet paths, and TCP state transitions. [CI](.github/workflows/ci.yml) builds and runs CTest with GCC and Clang, plus a GCC AddressSanitizer/UndefinedBehaviorSanitizer job. Optional Clang/libFuzzer parser targets are defined in `fuzz/`; privileged interoperability and fuzz runs are not part of CI.
+
+On Linux with `ip`, `tc`, `tcpdump`, `curl`, `ethtool`, `unshare`, `nsenter`, `python3`, and `arping`, and with unprivileged user namespaces enabled:
+
+```bash
+unshare --user --net --map-root-user -- bash tools/integration/run.sh
+```
+
+The harness checks real Linux peer traffic and leaves pcaps, decoded traces, and logs in a printed evidence directory. See [interoperability procedure and limits](docs/interoperability.md). For a sanitizer build:
 
 ```bash
 cmake -S . -B build-asan -DWIRESTACK_ENABLE_SANITIZERS=ON
@@ -147,25 +59,26 @@ cmake --build build-asan -j
 ctest --test-dir build-asan --output-on-failure
 ```
 
-Optional parser fuzzers require Clang and use libFuzzer with ASan and UBSan:
+## Performance evaluation
 
-```bash
-cmake -S . -B build-fuzz -DCMAKE_CXX_COMPILER=clang++ \
-  -DWIRESTACK_ENABLE_FUZZING=ON
-cmake --build build-fuzz -j
+The [benchmark record](docs/benchmark.md) covers an HTTP/1.0 response with a 12,000-byte body: five warm-ups per server, then 30 measured connections per server and scenario, using request-to-EOF latency and validated response bytes. The October 18, 2026 historical run compared WireStack with a Python application on Linux TCP under normal transfer, exact one- and two-segment loss, and reordering. Recorded normal median request latency was 0.306 ms for WireStack and 0.131 ms for the Linux baseline; under two losses it was 61.369 ms and 40.388 ms. These are historical measurements, not results from this checkout. The recorded source included uncommitted changes, and its CPU, topology, workload size, and host controls limit generalization. The linked record explains the reported byte-count discrepancy and contains the full method and results.
+
+## Limitations
+
+No IPv6, general routing, IPv4 fragmentation or options, TLS, or full HTTP/1.1 support. DNS is limited to A/IN queries over UDP to one configured server; it does not follow CNAMEs or cache answers. TCP has no simultaneous open or general ephemeral-port allocator, and its SACK recovery is segment-granular. The stack makes no production reliability or security guarantees.
+
+## Repository layout
+
+```text
+include/wirestack/   public protocol and runtime headers
+src/                 implementation and executable
+tests/               CTest unit and packet-path tests
+tools/integration/   isolated Linux interoperability harness
+tools/bench/         short-transfer benchmark harness
+fuzz/                optional parser fuzzers and corpora
+docs/                protocol, interoperability, and benchmark notes
 ```
 
-## Running
+## Documentation
 
-Opening a TAP device requires `CAP_NET_ADMIN` (root, in practice):
-
-```bash
-sudo ./build/wirestack wire0 10.0.0.2 02:00:00:00:00:02
-```
-
-See [docs/tap.md](docs/tap.md) for host-side interface configuration and how
-to observe frames with `tcpdump`, [docs/arp.md](docs/arp.md) for testing ARP
-resolution end to end, [docs/udp.md](docs/udp.md) for testing the UDP echo
-endpoint (port 9000), [docs/tcp.md](docs/tcp.md) for the TCP handshake and
-close/reset behavior, and [docs/http.md](docs/http.md) for testing the
-HTTP/1.0 demonstration on port 8080 with `curl`.
+[Ethernet/TAP](docs/tap.md) · [ARP](docs/arp.md) · [IPv4](docs/ipv4.md) · [ICMP](docs/icmp.md) · [UDP](docs/udp.md) · [TCP](docs/tcp.md) · [DNS](docs/dns.md) · [HTTP](docs/http.md) · [Interoperability](docs/interoperability.md) · [Benchmark](docs/benchmark.md)
