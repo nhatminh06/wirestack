@@ -191,7 +191,8 @@ ws_bench_target() {
             ws_bench_client "${target}" "${scenario}" "${iteration}" "${server_ip}" \
                 "${records}" "${live_trace}"
         done
-        kill -INT "${live_pid}" 2>/dev/null || true
+        ws_signal_recorded "${live_pidfile}" INT "live tcpdump for ${name}" \
+            || ws_die "refused to stop live tcpdump for ${name}: process identity changed"
         wait "${live_pid}" 2>/dev/null || true
         ws_capture_stop "${name}_source"
         ws_capture_stop "${name}_host"

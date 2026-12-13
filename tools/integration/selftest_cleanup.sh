@@ -225,6 +225,25 @@ fi
 kill -9 "${victim_pid}" "${other_pid}" 2>/dev/null || true
 wait "${victim_pid}" "${other_pid}" 2>/dev/null || true
 
+# --- case 11: direct signal helper also refuses stale identities ----------
+selftest_reset
+sleep 5 &
+victim_pid=$!
+sleep 0.2
+sleep 5 &
+other_pid=$!
+echo "${other_pid}" >"${WS_EVIDENCE_DIR}/mismatch_capture.pid"
+ws_record_identity "${victim_pid}" "${WS_EVIDENCE_DIR}/mismatch_capture.pid" sleep
+ws_signal_recorded "${WS_EVIDENCE_DIR}/mismatch_capture.pid" INT "self-test process" >/dev/null 2>&1
+rc=$?
+if [ "${rc}" != "0" ] && kill -0 "${other_pid}" 2>/dev/null; then
+    selftest_pass "direct signal helper refuses a stale process identity"
+else
+    selftest_fail "direct signal helper refuses a stale process identity"
+fi
+kill -9 "${victim_pid}" "${other_pid}" 2>/dev/null || true
+wait "${victim_pid}" "${other_pid}" 2>/dev/null || true
+
 rm -rf "${SELFTEST_ROOT}"
 
 printf '[selftest] failures: %s\n' "${SELFTEST_FAILURES}"

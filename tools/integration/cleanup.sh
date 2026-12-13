@@ -25,19 +25,20 @@ ws_cleanup_kill_recorded() {
     [ -n "${pid}" ] || return 0
     kill -0 "${pid}" 2>/dev/null || return 0
 
-    if ! ws_verify_identity "${pid}" "${pidfile}"; then
-        ws_log "refusing to signal pid ${pid} for ${label}: identity no longer matches (stale pid reuse?)"
+    if ! ws_signal_recorded "${pidfile}" TERM "${label}"; then
         WS_CLEANUP_FAILED=1
         return 1
     fi
 
     ws_log "stopping ${label} (pid ${pid})"
-    kill "${pid}" 2>/dev/null || true
     for _ in $(seq 1 50); do
         kill -0 "${pid}" 2>/dev/null || break
         sleep 0.05
     done
-    kill -9 "${pid}" 2>/dev/null || true
+    if ! ws_signal_recorded "${pidfile}" 9 "${label}"; then
+        WS_CLEANUP_FAILED=1
+        return 1
+    fi
     if kill -0 "${pid}" 2>/dev/null; then
         ws_log "failed to stop ${label} (pid ${pid})"
         WS_CLEANUP_FAILED=1

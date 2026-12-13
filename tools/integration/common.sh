@@ -162,12 +162,14 @@ ws_capture_stop() {
     # already queued for the socket -- give it one scheduler tick to
     # finish reading and writing what has already arrived.
     sleep 1.0
-    kill -INT "${pid}" 2>/dev/null || true
+    ws_signal_recorded "${pidfile}" INT "tcpdump for ${name}" \
+        || ws_die "refused to stop tcpdump for ${name}: process identity changed"
     for _ in $(seq 1 50); do
         kill -0 "${pid}" 2>/dev/null || break
         sleep 0.05
     done
-    kill -9 "${pid}" 2>/dev/null || true
+    ws_signal_recorded "${pidfile}" 9 "tcpdump for ${name}" \
+        || ws_die "refused to kill tcpdump for ${name}: process identity changed"
     # Relative sequence numbers (tcpdump default) read naturally as byte
     # offsets from each stream's ISN -- easiest for spotting reordering.
     tcpdump -r "${WS_EVIDENCE_DIR}/${name}.pcap" -n -tttt -vv \
@@ -253,6 +255,20 @@ ws_verify_identity() {
     cur_start="$(ws_proc_start_ticks "${pid}" 2>/dev/null)" || return 1
     cur_comm="$(ws_proc_comm "${pid}" 2>/dev/null)" || return 1
     [ "${cur_start}" = "${recorded_start}" ] && [ "${cur_comm}" = "${recorded_comm}" ]
+}
+
+ws_signal_recorded() {
+    local pidfile="$1" signal="$2" label="$3"
+    [ -f "${pidfile}" ] || return 0
+    local pid
+    pid="$(cat "${pidfile}" 2>/dev/null || true)"
+    [ -n "${pid}" ] || return 0
+    kill -0 "${pid}" 2>/dev/null || return 0
+    if ! ws_verify_identity "${pid}" "${pidfile}"; then
+        ws_log "refusing to signal pid ${pid} for ${label}: identity no longer matches (stale pid reuse?)"
+        return 1
+    fi
+    kill "-${signal}" "${pid}" 2>/dev/null || true
 }
 
 # --- offload verification -----------------------------------------------
