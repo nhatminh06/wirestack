@@ -25,6 +25,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends iproute2 iputils-ping iputils-arping tcpdump ethtool curl
       - name: Probe hosted Linux capabilities
         run: |
+          set +e
           {
             probe() { echo "+ $*"; "$@"; rc=$?; echo "exit_status=$rc"; }
             echo "revision=$(git rev-parse HEAD)"
@@ -76,6 +77,9 @@ jobs:
               tc qdisc show dev ws-cap-host
               echo "TAP, bridge, veth and netem: available in isolated network namespaces"
             '
+            network_status=$?
+            echo "privileged network namespace exit_status=$network_status"
+            exit "$network_status"
           } 2>&1 | tee "$RUNNER_TEMP/capability-probe.txt"
           exit "${PIPESTATUS[0]}"
       - uses: actions/upload-artifact@v4
