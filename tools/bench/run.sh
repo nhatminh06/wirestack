@@ -71,7 +71,7 @@ ws_bench_client() {
     local go_file="${WS_EVIDENCE_DIR}/${target}_${scenario}_${iteration}.go"
     local log="${WS_EVIDENCE_DIR}/${target}_${scenario}_${iteration}.client.log"
     rm -f "${go_file}"
-    ws_in_client python3 "${WS_BENCH_HELPER}" client "${server_ip}" "${WS_TCP_PORT}" \
+    ws_in_client_exec python3 "${WS_BENCH_HELPER}" client "${server_ip}" "${WS_TCP_PORT}" \
         "${go_file}" "${output}" "${target}" "${scenario}" "${iteration}" >"${log}" 2>&1 &
     local client_pid=$!
     local pidfile="${WS_EVIDENCE_DIR}/${target}_${scenario}_${iteration}.client.pid"

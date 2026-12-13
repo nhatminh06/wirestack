@@ -220,7 +220,7 @@ jobs:
         if: always()
         run: |
           set +e
-          sudo unshare --net -- env WS_BENCH_REPETITIONS=1 WS_BENCH_WARMUPS=1 \
+          sudo unshare --net -- env WS_BINARY="$PWD/build/integration/wirestack" WS_BENCH_REPETITIONS=1 WS_BENCH_WARMUPS=1 \
             bash tools/bench/run.sh \
             2>&1 | tee evidence/benchmark-smoke.log
           rc=${PIPESTATUS[0]}

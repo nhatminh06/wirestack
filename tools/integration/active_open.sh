@@ -92,7 +92,7 @@ ws_test_active_open_established() {
     # an unsolicited HTTP 400 -- fixed by gating that routing on
     # active_open_key. Regression evidence for the fix, not just a
     # handshake demonstration.
-    ws_in_client python3 - "${WS_CLIENT_IP}" "${WS_LISTEN_PORT}" \
+    ws_in_client_exec python3 - "${WS_CLIENT_IP}" "${WS_LISTEN_PORT}" \
         >"${log}" 2>&1 <<'PYEOF' &
 import socket
 import sys

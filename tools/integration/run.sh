@@ -364,7 +364,7 @@ ws_test_http_retransmission() {
     local go_file="${WS_EVIDENCE_DIR}/http_retrans_go"
     rm -f "${go_file}"
 
-    ws_in_client python3 - "${WS_SERVER_IP}" "${WS_TCP_PORT}" "${go_file}" \
+    ws_in_client_exec python3 - "${WS_SERVER_IP}" "${WS_TCP_PORT}" "${go_file}" \
         >"${WS_EVIDENCE_DIR}/http_retrans_client.log" 2>&1 <<'PYEOF' &
 import os
 import socket
@@ -481,7 +481,7 @@ ws_test_synack_loss() {
     loss_start="$(date +%s.%N)"
     tc qdisc add dev "${WS_HOST_VETH}" root netem loss 100% || return 1
 
-    ws_in_client python3 - "${WS_SERVER_IP}" "${WS_TCP_PORT}" \
+    ws_in_client_exec python3 - "${WS_SERVER_IP}" "${WS_TCP_PORT}" \
         >"${WS_EVIDENCE_DIR}/synack_loss_client.log" 2>&1 <<'PYEOF' &
 import socket
 import sys
@@ -619,7 +619,7 @@ ws_test_sender_sack_case() {
 
     local go_file="${WS_EVIDENCE_DIR}/${name}_go"
     rm -f "${go_file}"
-    ws_in_client python3 - "${WS_SERVER_IP}" "${WS_TCP_PORT}" "${go_file}" \
+    ws_in_client_exec python3 - "${WS_SERVER_IP}" "${WS_TCP_PORT}" "${go_file}" \
         >"${WS_EVIDENCE_DIR}/${name}_client.log" 2>&1 <<'PYEOF' &
 import os
 import socket

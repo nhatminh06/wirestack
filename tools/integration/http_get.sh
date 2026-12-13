@@ -86,7 +86,7 @@ ws_test_http_get_content_length() {
 
     local pidfile="${WS_EVIDENCE_DIR}/http_get_cl_server.pid"
     local log="${WS_EVIDENCE_DIR}/http_get_cl_server.log"
-    ws_in_client python3 - "${WS_CLIENT_IP}" "${WS_CL_PORT}" \
+    ws_in_client_exec python3 - "${WS_CLIENT_IP}" "${WS_CL_PORT}" \
         >"${log}" 2>&1 <<'PYEOF_SERVER' &
 import socket
 import sys
@@ -212,7 +212,7 @@ ws_test_http_get_close_delimited() {
 
     local pidfile="${WS_EVIDENCE_DIR}/http_get_close_server.pid"
     local log="${WS_EVIDENCE_DIR}/http_get_close_server.log"
-    ws_in_client python3 - "${WS_CLIENT_IP}" "${WS_CL_CLOSE_PORT}" \
+    ws_in_client_exec python3 - "${WS_CLIENT_IP}" "${WS_CL_CLOSE_PORT}" \
         >"${log}" 2>&1 <<'PYEOF_SERVER' &
 import socket
 import sys

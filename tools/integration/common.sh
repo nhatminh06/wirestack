@@ -116,6 +116,14 @@ ws_in_client() {
     nsenter --net="/proc/${pid}/ns/net" -- "$@"
 }
 
+# Backgrounded clients must replace the launching shell so their recorded PID
+# identifies the process that cleanup is allowed to stop.
+ws_in_client_exec() {
+    local pid
+    pid="$(ws_client_netns_pid)"
+    exec nsenter --net="/proc/${pid}/ns/net" -- "$@"
+}
+
 # --- packet capture ---------------------------------------------------
 
 # Starts a full-length tcpdump on `iface`, writing both a pcap and (once

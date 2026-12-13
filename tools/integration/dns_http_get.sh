@@ -172,7 +172,7 @@ print("CLOSED", flush=True)
 
 ws_start_dns_server() {
     local mode="$1" log="$2" pidfile="$3"
-    ws_in_client python3 - "${WS_CLIENT_IP}" "${WS_DNS_PORT}" "${mode}" \
+    ws_in_client_exec python3 - "${WS_CLIENT_IP}" "${WS_DNS_PORT}" "${mode}" \
         >"${log}" 2>&1 <<<"${WS_DNS_SERVER_PY}" &
     local pid=$!
     echo "${pid}" >"${pidfile}"
@@ -189,7 +189,7 @@ ws_start_dns_server() {
 
 ws_start_http_server() {
     local port="$1" host_header="$2" log="$3" pidfile="$4"
-    ws_in_client python3 - "${WS_CLIENT_IP}" "${port}" "${host_header}" \
+    ws_in_client_exec python3 - "${WS_CLIENT_IP}" "${port}" "${host_header}" \
         >"${log}" 2>&1 <<<"${WS_HTTP_SERVER_PY}" &
     local pid=$!
     echo "${pid}" >"${pidfile}"
