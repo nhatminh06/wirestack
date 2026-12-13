@@ -1,0 +1,271 @@
+name: M0 Linux qualification
+
+on:
+  push:
+    branches: [improvement/m0-baseline-qualification]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  capability-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install probe utilities
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends iproute2 iputils-ping iputils-arping tcpdump ethtool curl
+      - name: Probe hosted Linux capabilities
+        run: |
+          set +e
+          {
+            probe() { echo "+ $*"; "$@"; rc=$?; echo "exit_status=$rc"; }
+            echo "revision=$(git rev-parse HEAD)"
+            probe uname -a
+            probe cat /etc/os-release
+            probe lscpu
+            probe nproc
+            probe df -h .
+            for tool in gcc clang cmake ctest python3 ip tc tcpdump unshare nsenter ethtool arping; do
+              if command -v "$tool" >/dev/null; then
+                echo "+ $tool --version"
+                "$tool" --version 2>&1 | head -n 2
+                echo "$tool version_exit=${PIPESTATUS[0]}"
+              else
+                echo "$tool: MISSING"
+              fi
+            done
+            test -c /dev/net/tun && echo '/dev/net/tun: present' || echo '/dev/net/tun: missing'
+            printf 'user namespace: '
+            unshare --user --map-root-user true
+            echo "user namespace exit_status=$?"
+            echo 'isolated network capability probe:'
+            unshare --user --map-root-user --net bash -ceu '
+              cleanup() {
+                tc qdisc del dev ws-cap-host root 2>/dev/null || true
+                ip link del ws-cap-host 2>/dev/null || true
+                ip link del ws-cap-br 2>/dev/null || true
+                ip tuntap del dev ws-cap-tap mode tap 2>/dev/null || true
+                for dev in ws-cap-host ws-cap-peer ws-cap-br ws-cap-tap; do
+                  if ip link show "$dev" >/dev/null 2>&1; then echo "cleanup failed: $dev remains"; return 1; fi
+                done
+              }
+              trap '\''rc=$?; cleanup || rc=1; exit "$rc"'\'' EXIT
+              ip link add ws-cap-br type bridge
+              ip link set ws-cap-br up
+              ip link add ws-cap-host type veth peer name ws-cap-peer
+              ip link set ws-cap-host master ws-cap-br
+              ip link set ws-cap-host up
+              ip tuntap add dev ws-cap-tap mode tap
+              ip link set ws-cap-tap up
+              tc qdisc add dev ws-cap-host root netem delay 1ms
+              for dev in ws-cap-br ws-cap-host ws-cap-peer ws-cap-tap; do ip -d link show "$dev"; done
+              tc qdisc show dev ws-cap-host
+              echo "TAP, bridge, veth and netem: available in isolated user/network namespace"
+            '
+            echo "network probe exit=$?"
+          } 2>&1 | tee "$RUNNER_TEMP/capability-probe.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m0-capability-probe
+          path: ${{ runner.temp }}/capability-probe.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+  compiler-matrix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: gcc-debug
+            cc: gcc
+            cxx: g++
+            type: Debug
+            sanitizer: OFF
+          - name: gcc-release
+            cc: gcc
+            cxx: g++
+            type: Release
+            sanitizer: OFF
+          - name: clang-debug
+            cc: clang
+            cxx: clang++
+            type: Debug
+            sanitizer: OFF
+          - name: clang-release
+            cc: clang
+            cxx: clang++
+            type: Release
+            sanitizer: OFF
+          - name: gcc-asan-ubsan
+            cc: gcc
+            cxx: g++
+            type: Debug
+            sanitizer: ON
+          - name: clang-asan-ubsan
+            cc: clang
+            cxx: clang++
+            type: Debug
+            sanitizer: ON
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Record revision and toolchain
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          git rev-parse HEAD | tee evidence/revision.txt
+          git archive HEAD | sha256sum | tee evidence/source.sha256
+          $CC --version | tee evidence/compiler.txt
+          cmake --version | tee evidence/cmake.txt
+          ctest --version | tee evidence/ctest.txt
+          python3 --version | tee evidence/python.txt
+      - name: Configure, build, and run full CTest inventory
+        run: |
+          set -euo pipefail
+          cmake -S . -B "build/${{ matrix.name }}" \
+            -DCMAKE_BUILD_TYPE=${{ matrix.type }} \
+            -DWIRESTACK_ENABLE_SANITIZERS=${{ matrix.sanitizer }} \
+            2>&1 | tee evidence/configure.log
+          cmake --build "build/${{ matrix.name }}" -j2 2>&1 | tee evidence/build.log
+          ctest --test-dir "build/${{ matrix.name }}" -N | tee evidence/test-inventory.log
+          grep -q 'test_benchmark_metadata' evidence/test-inventory.log
+          grep -n '^#define CHECK(cond)' tests/test_util.hpp | tee evidence/test-assertions.txt
+          ctest --test-dir "build/${{ matrix.name }}" --output-on-failure 2>&1 | tee evidence/ctest.log
+          python3 tools/bench/bench.py metadata | tee evidence/benchmark-metadata.txt
+          sha256sum "build/${{ matrix.name }}/wirestack" | tee evidence/executable.sha256
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m0-${{ matrix.name }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 14
+
+  linux-interoperability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install runner packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends iproute2 iputils-ping iputils-arping tcpdump ethtool curl
+      - name: Build instrumented runtime
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          git rev-parse HEAD | tee evidence/revision.txt
+          git archive HEAD | sha256sum | tee evidence/source.sha256
+          find tests tools/integration tools/bench fuzz -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | tee evidence/harness.sha256
+          cmake -S . -B build/integration -DCMAKE_BUILD_TYPE=Debug -DWIRESTACK_ENABLE_SANITIZERS=ON 2>&1 | tee evidence/configure.log
+          cmake --build build/integration -j2 2>&1 | tee evidence/build.log
+          sha256sum build/integration/wirestack | tee evidence/executable.sha256
+      - name: Cleanup self-test
+        run: |
+          set -euo pipefail
+          bash tools/integration/selftest_cleanup.sh 2>&1 | tee evidence/cleanup-selftest.log
+      - name: Run TAP interoperability suites in isolated namespaces
+        run: |
+          set +e
+          status=0
+          for script in run.sh active_open.sh http_get.sh dns_http_get.sh; do
+            dir="$RUNNER_TEMP/m0-$script"
+            mkdir -p "$dir"
+            echo "suite=$script" | tee "evidence/$script.log"
+            WS_BINARY="$PWD/build/integration/wirestack" \
+              unshare --user --map-root-user --net -- bash "tools/integration/$script" \
+              2>&1 | tee -a "evidence/$script.log"
+            rc=${PIPESTATUS[0]}
+            echo "exit_status=$rc" | tee -a "evidence/$script.log"
+            evidence_dir=$(sed -n 's/.*evidence directory: //p' "evidence/$script.log" | tail -n 1)
+            if [ -n "$evidence_dir" ] && [ -d "$evidence_dir" ]; then
+              cp -a "$evidence_dir/." "$dir/"
+            else
+              echo "harness evidence directory not found" | tee -a "evidence/$script.log"
+              status=1
+            fi
+            if [ "$rc" -ne 0 ]; then status=1; fi
+          done
+          exit "$status"
+      - name: Run bounded benchmark harness smoke
+        if: always()
+        run: |
+          set +e
+          WS_BENCH_REPETITIONS=1 WS_BENCH_WARMUPS=1 \
+            unshare --user --map-root-user --net -- bash tools/bench/run.sh \
+            2>&1 | tee evidence/benchmark-smoke.log
+          rc=${PIPESTATUS[0]}
+          echo "exit_status=$rc" | tee -a evidence/benchmark-smoke.log
+          dir=$(sed -n 's/.*evidence directory: //p' evidence/benchmark-smoke.log | tail -n 1)
+          if [ -n "$dir" ] && [ -d "$dir" ]; then
+            mkdir -p "$RUNNER_TEMP/m0-benchmark"
+            cp -a "$dir/." "$RUNNER_TEMP/m0-benchmark/"
+          fi
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m0-linux-interoperability
+          path: |
+            evidence/
+            ${{ runner.temp }}/m0-*/
+          if-no-files-found: warn
+          retention-days: 14
+
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Build parser fuzzers with implementation coverage
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          git rev-parse HEAD | tee evidence/revision.txt
+          git archive HEAD | sha256sum | tee evidence/source.sha256
+          find tests tools/integration tools/bench fuzz -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | tee evidence/harness.sha256
+          clang++ --version | tee evidence/compiler.txt
+          cmake -S . -B build/fuzz -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug -DWIRESTACK_ENABLE_FUZZING=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON 2>&1 | tee evidence/configure.log
+          cmake --build build/fuzz -j2 2>&1 | tee evidence/build.log
+          python3 -c 'import json; p=json.load(open("build/fuzz/compile_commands.json")); names=("ethernet","ipv4","tcp","dns","http"); xs=[x for x in p if any(x["file"].endswith("/src/"+n+".cpp") for n in names)]; assert len(xs)==5 and all("fuzzer-no-link" in x["command"] for x in xs), "parser implementation is not coverage-instrumented"'
+          sha256sum build/fuzz/fuzz_* | tee evidence/fuzzers.sha256
+      - name: Run bounded parser campaigns
+        run: |
+          set -euo pipefail
+          for name in ethernet ipv4 tcp dns http; do
+            mkdir -p "evidence/corpus-$name"
+            cp -R "fuzz/corpus/$name/." "evidence/corpus-$name/"
+            "build/fuzz/fuzz_$name" -runs=1000 -seed=1 -max_len=2048 -timeout=5 \
+              -artifact_prefix="$PWD/evidence/" "evidence/corpus-$name" \
+              2>&1 | tee "evidence/fuzz-$name.log"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m0-fuzz
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 14

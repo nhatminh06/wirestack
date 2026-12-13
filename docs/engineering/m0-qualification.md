@@ -25,9 +25,10 @@ libFuzzer qualification remain blocked. No performance measurements were made.
   `arping` absent. `tcpdump` and `curl` available but not used on host networking.
   No packages were installed and no privileged networking was attempted.
 - Existing configuration: C++20, Debug default, optional ASan/UBSan and five
-  Clang libFuzzer targets. Baseline contains 38 CTest registrations. CI runs
-  Linux GCC/Clang and GCC sanitizers; privileged integration and fuzzing are
-  outside CI. Existing integration includes passive, active-open, HTTP GET,
+  Clang libFuzzer targets. Baseline contains 38 CTest registrations. The
+  pre-existing CI runs Linux GCC/Clang and GCC sanitizers; privileged
+  integration and fuzzing were outside that workflow. Existing integration
+  includes passive, active-open, HTTP GET,
   DNS HTTP GET, and cleanup checks. Benchmark history is retained unchanged.
 
 Raw logs, command manifests, local adapter, binaries, and copied fuzz corpora
@@ -268,3 +269,24 @@ No network resources were created by local checks. The Linux-only cleanup
 self-test's temporary sleep process was subsequently confirmed absent by
 process inspection (exit 1, no matching process); this does not qualify the
 Linux harness cleanup logic.
+
+## Hosted workflow preparation
+
+The dedicated `.github/workflows/m0-linux-qualification.yml` workflow and
+libFuzzer implementation-coverage correction are prepared for the
+`improvement/m0-baseline-qualification` branch. The workflow includes the
+capability probe, six compiler/sanitizer configurations, all four integration
+suites, cleanup self-test, benchmark smoke run, and bounded campaigns for all
+five parser fuzzers. The fuzzer build checks that the five parser
+implementation translation units receive `fuzzer-no-link` instrumentation.
+Release tests use the project's `CHECK` macro, which remains active with
+`NDEBUG`.
+
+Local validation at preparation time: workflow YAML parsed; extracted workflow
+shell steps and the nested namespace probe passed `bash -n`; repository shell
+and Python files passed syntax parsing; Clang accepted the instrumentation
+flags for all five parser implementation files; and `git diff --check` passed.
+`actionlint`, CMake, and CTest were unavailable on the Mac. No hosted run has
+yet tested the workflow, runner capabilities, or Linux behavior. M0 remains
+`M0_PARTIAL` until the required hosted qualification, independent review, and
+same-revision reproducibility run complete.
