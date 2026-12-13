@@ -244,12 +244,15 @@ HttpParseResult parseHttpRequest(std::span<const std::byte> buffer) {
 }
 
 void appendHttpBytes(HttpConnectionState& state, std::span<const std::byte> bytes) {
-    if (state.buffer.size() >= kMaxHttpHeaderBlockLength) {
+    if (state.request_overflowed) {
         return;
     }
     std::size_t room = kMaxHttpHeaderBlockLength - state.buffer.size();
-    std::size_t take = std::min(room, bytes.size());
-    state.buffer.insert(state.buffer.end(), bytes.begin(), bytes.begin() + take);
+    if (bytes.size() > room) {
+        state.request_overflowed = true;
+        return;
+    }
+    state.buffer.insert(state.buffer.end(), bytes.begin(), bytes.end());
 }
 
 namespace {

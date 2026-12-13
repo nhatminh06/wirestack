@@ -48,11 +48,12 @@ HttpParseResult parseHttpRequest(std::span<const std::byte> buffer);
 struct HttpConnectionState {
     std::vector<std::byte> buffer;
     bool responded = false;
+    bool request_overflowed = false;
 };
 
-// Appends `bytes` to `state.buffer`, silently capping at
-// kMaxHttpHeaderBlockLength -- bytes beyond the cap are dropped, never
-// buffered, so a connection can never grow its HTTP buffer unbounded.
+// Appends within kMaxHttpHeaderBlockLength. An oversized delivery is not
+// appended and sets terminal request_overflowed; callers must reject it
+// without parsing the retained prefix. Further appends after overflow do nothing.
 void appendHttpBytes(HttpConnectionState& state, std::span<const std::byte> bytes);
 
 enum class HttpStatus {

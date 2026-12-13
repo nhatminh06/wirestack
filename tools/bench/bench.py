@@ -186,6 +186,8 @@ def summarize(args):
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
+    metadata = commands.add_parser("metadata")
+    metadata.set_defaults(function=lambda args: print(f"payload_bytes={len(RESPONSE)}"))
     server = commands.add_parser("server")
     server.add_argument("ip")
     server.add_argument("port", type=int)

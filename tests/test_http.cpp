@@ -286,5 +286,39 @@ int main() {
         CHECK(parseHttpRequest(session.buffer).status == HttpParseStatus::TooLarge);
     }
 
+    // Overflow rejects the entire delivery and remains terminal per session.
+    {
+        std::string head = "GET / HTTP/1.0\r\nX: ";
+        auto exact = toBytes(head + std::string(kMaxHttpHeaderBlockLength - head.size() - 4, 'a') +
+                             "\r\n\r\n");
+        HttpConnectionState valid;
+        appendHttpBytes(valid, exact);
+        CHECK(!valid.request_overflowed);
+        CHECK(parseHttpRequest(valid.buffer).status == HttpParseStatus::Complete);
+        for (std::size_t excess : {std::size_t{1}, std::size_t{4096}}) {
+            HttpConnectionState oversized;
+            auto input = exact;
+            input.insert(input.end(), excess, std::byte{'x'});
+            appendHttpBytes(oversized, input);
+            CHECK(oversized.request_overflowed);
+            CHECK(oversized.buffer.empty());
+            appendHttpBytes(oversized, toBytes("GET / HTTP/1.0\r\n\r\n"));
+            CHECK(oversized.request_overflowed);
+            CHECK(oversized.buffer.empty());
+        }
+        HttpConnectionState partial;
+        appendHttpBytes(partial, std::span(exact).first(exact.size() - 2));
+        auto before = partial.buffer;
+        appendHttpBytes(partial, toBytes("\r\nx"));
+        CHECK(partial.request_overflowed);
+        CHECK(partial.buffer == before);
+        CHECK(!valid.request_overflowed);
+        CHECK(parseHttpRequest(valid.buffer).status == HttpParseStatus::Complete);
+        HttpConnectionState incomplete;
+        appendHttpBytes(incomplete, std::vector<std::byte>(kMaxHttpHeaderBlockLength, std::byte{'x'}));
+        CHECK(!incomplete.request_overflowed);
+        CHECK(parseHttpRequest(incomplete.buffer).status == HttpParseStatus::TooLarge);
+    }
+
     return wirestack::test::failureCount() == 0 ? 0 : 1;
 }

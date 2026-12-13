@@ -149,3 +149,20 @@ add_test(NAME test_dns_path COMMAND test_dns_path)
 add_executable(test_event_loop_timers test_event_loop_timers.cpp)
 target_link_libraries(test_event_loop_timers PRIVATE wirestack_core)
 add_test(NAME test_event_loop_timers COMMAND test_event_loop_timers)
+
+# This executable supplies an in-memory TAP implementation and includes the
+# real runtime dispatch; the static library's Linux TAP object is not linked.
+add_executable(test_runtime_security test_runtime_security.cpp)
+target_link_libraries(test_runtime_security PRIVATE wirestack_core)
+add_test(NAME test_runtime_security COMMAND test_runtime_security)
+
+add_executable(test_benchmark_response test_benchmark_response.cpp)
+target_link_libraries(test_benchmark_response PRIVATE wirestack_core)
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME test_benchmark_metadata
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_benchmark_metadata.py
+                ${PROJECT_SOURCE_DIR}/tools/bench/bench.py $<TARGET_FILE:test_benchmark_response>)
+else()
+    message(WARNING "Python3 unavailable: test_benchmark_metadata is not registered; M0 qualification is incomplete")
+endif()

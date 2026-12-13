@@ -56,8 +56,9 @@ done
 grep -q '^READY' "${WS_EVIDENCE_DIR}/linux_server.log" || ws_die "Linux baseline server was not ready"
 
 {
-    printf 'repetitions=%s\nwarmups=%s\npayload_bytes=12103\nmtu=%s\ntcp_mss=1460\n' \
+    printf 'repetitions=%s\nwarmups=%s\nmtu=%s\ntcp_mss=1460\n' \
         "${WS_BENCH_REPETITIONS}" "${WS_BENCH_WARMUPS}" "${WS_MTU}"
+    python3 "${WS_BENCH_HELPER}" metadata
     uname -a
     lscpu
     c++ --version

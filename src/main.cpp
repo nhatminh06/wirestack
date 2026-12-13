@@ -96,7 +96,7 @@ void handleArp(wirestack::TapDevice& tap, wirestack::ArpCache& cache,
 
     const auto& request = std::get<wirestack::ArpPacket>(parsed);
     if (frame.source != request.sender_mac || request.sender_mac == wirestack::MacAddress{} ||
-        request.sender_mac.isBroadcast()) {
+        (request.sender_mac.bytes()[0] & 1u) != 0) {
         std::printf("arp: dropped packet with invalid sender\n");
         return;
     }
@@ -120,10 +120,6 @@ void handleArp(wirestack::TapDevice& tap, wirestack::ArpCache& cache,
         return;
     }
 
-    if (request.sender_ip != wirestack::Ipv4Address{}) {
-        cache.insert(request.sender_ip, request.sender_mac);
-    }
-
     wirestack::EthernetFrame reply_frame;
     reply_frame.destination = request.sender_mac;
     reply_frame.source = local_mac;
@@ -139,6 +135,11 @@ void handleArp(wirestack::TapDevice& tap, wirestack::ArpCache& cache,
 
     std::printf("arp reply target=%s/%s\n", reply->target_ip.toString().c_str(),
                 reply->target_mac.toString().c_str());
+    // Resolve independently: a request's sender fields cannot authorize a mapping.
+    if (request.sender_ip != wirestack::Ipv4Address{}) {
+        resolveNeighbor(tap, cache, local_ip, local_mac, request.sender_ip,
+                        wirestack::ArpClock::now());
+    }
 }
 
 // Writes an Echo Reply, wrapped in IPv4 and Ethernet, back through `tap`.
@@ -287,9 +288,8 @@ void sendUdpPacket(wirestack::TapDevice& tap, wirestack::Ipv4Address local_ip,
 // it as a candidate DNS response and, on resolution, arming `dial_target_ip`/
 // `active_open_key` for the ordinary active-open dial loop in main() to
 // pick up on its next iteration -- exactly the same "wait for peer MAC"
-// pattern already used for a literal-IPv4 destination, since receiving
-// this datagram has already opportunistically taught the ARP cache the
-// resolved peer's MAC address (see handleIpv4). Returns false for any
+// pattern already used for a literal-IPv4 destination. The resolved peer
+// needs its own ARP resolution. Returns false for any
 // datagram not addressed to this port, in which case the caller must
 // fall through to the ordinary UDP endpoint dispatch (handleUdp) --
 // a DNS response must never reach the UDP echo endpoint, and no other
@@ -682,7 +682,10 @@ void handleTcp(wirestack::TapDevice& tap, wirestack::Ipv4Address local_ip,
                 wirestack::appendHttpBytes(session, result.accepted_payload);
             }
 
-            auto parsed = wirestack::parseHttpRequest(session.buffer);
+            auto parsed = session.request_overflowed
+                              ? wirestack::HttpParseResult{wirestack::HttpParseStatus::TooLarge,
+                                                           std::nullopt}
+                              : wirestack::parseHttpRequest(session.buffer);
             std::optional<wirestack::HttpResponse> response;
             switch (parsed.status) {
                 case wirestack::HttpParseStatus::Incomplete:
@@ -765,7 +768,7 @@ void handleTcp(wirestack::TapDevice& tap, wirestack::Ipv4Address local_ip,
 // are valid IPv4 and are silently ignored -- Wirestack is a local endpoint,
 // not a router.
 void handleIpv4(wirestack::TapDevice& tap, wirestack::Ipv4Address local_ip,
-                 wirestack::MacAddress local_mac, wirestack::ArpCache& arp_cache,
+                 wirestack::MacAddress local_mac,
                  const wirestack::UdpEndpointTable& endpoints,
                  wirestack::TcpConnectionTable& tcp_connections,
                  std::map<wirestack::TcpConnectionKey, wirestack::HttpConnectionState>&
@@ -795,11 +798,7 @@ void handleIpv4(wirestack::TapDevice& tap, wirestack::Ipv4Address local_ip,
         return;
     }
 
-    // Opportunistically learn the sender's IP->MAC mapping from any valid
-    // local IPv4 traffic, not just ARP -- lets a later timer-triggered
-    // TCP retransmission (with no current received frame) still resolve
-    // a destination MAC.
-    arp_cache.insert(packet.source, frame.source);
+    // IPv4 source addresses do not authorize neighbor-cache updates.
 
     constexpr std::uint8_t kProtocolIcmp = 1;
     constexpr std::uint8_t kProtocolTcp = 6;
@@ -1006,7 +1005,7 @@ int main(int argc, char** argv) {
                 if (ether_type == wirestack::EtherType::Arp) {
                     handleArp(tap, arp_cache, *local_ip, *local_mac, *frame);
                 } else if (ether_type == wirestack::EtherType::Ipv4) {
-                    handleIpv4(tap, *local_ip, *local_mac, arp_cache, udp_endpoints,
+                    handleIpv4(tap, *local_ip, *local_mac, udp_endpoints,
                                tcp_connections, http_sessions, http_client_sessions,
                                active_open_key, dns_state ? &*dns_state : nullptr, dial_target_ip,
                                active_open_key, runtime_options.source_port, *frame);
