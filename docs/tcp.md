@@ -525,10 +525,10 @@ intentionally not a graceful close.
 TCP connection state stores no MAC addresses. A timer-triggered
 (timeout) retransmission has no current received frame to read a
 destination MAC from, so `main.cpp` looks it up in the existing
-`ArpCache`, which now learns IP->MAC mappings from any valid local IPv4
-traffic (not just ARP packets) so a mapping is available even if the
-peer's last ARP exchange has aged out of relevance. If no mapping is
-known, the retransmission attempt is skipped (logged) but still counts
+`ArpCache`, which accepts only validated replies to pending resolutions
+(see [ARP policy](arp.md)). IPv4 reception does not update this cache.
+If no mapping is known, resolution is started and the retransmission
+attempt is skipped (logged) but still counts
 toward the 5-retry budget -- otherwise a persistently-unreachable peer
 would retry forever. A duplicate-ACK-triggered fast retransmission (see
 "Congestion control" below) is different: it is produced synchronously
@@ -1381,16 +1381,10 @@ exactly as before.
 `wirestack <tap> <ip> <mac> --active-open <ip>:<port> --source-port
 <port>` (both flags required together; absent by default, leaving the
 passive HTTP listener as the only runtime behavior). main.cpp owns this
-policy entirely -- it waits for the peer's MAC to already be present in
-the existing ARP cache, calls `beginConnect` exactly once, and sends the
-resulting SYN through the existing `sendTcpSegment` path; the SYN-ACK,
-RST, and timeout outcomes are then handled by the ordinary receive loop.
-**Limitation**: active TCP open is implemented, but the current runtime
-demonstration requires the peer MAC to already be present in the ARP
-cache (learned opportunistically from any prior ARP or IPv4 traffic from
-that peer -- see `handleIpv4`'s `arp_cache.insert` call). Wirestack does
-not send an ARP request of its own to actively resolve an unknown
-neighbor; there is no autonomous neighbor discovery or routing table.
+policy entirely: it resolves the peer with bounded ARP requests, calls
+`beginConnect` exactly once after resolution, and sends the SYN through
+`sendTcpSegment`. SYN-ACK, RST, and timeout outcomes use the receive loop.
+There is no routing table or general next-hop gateway selection.
 
 ## Manual verification procedure
 
@@ -1523,9 +1517,8 @@ probe, and the reopening update.
   Transmit; no CUBIC; no BBR; no ECN; no congestion-window validation
   after idle; no ACK pacing.
 - Active open (see "TCP active open" above) has no TCP simultaneous
-  open, no general ephemeral-port allocator, and the current runtime
-  demonstration requires the peer MAC to already be present in the ARP
-  cache (no active neighbor resolution).
+  open and no general ephemeral-port allocator. ARP resolves directly
+  connected neighbors; there is no routing table.
 - No challenge ACK; an unacceptable RST is simply dropped.
 - The RTT/RTO estimator is an integer-arithmetic approximation of
   RFC 6298 (Karn's rule, SRTT/RTTVAR/RTO, 1s/60s bounds), not a claim of

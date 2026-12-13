@@ -53,11 +53,13 @@ maximum request-line length: 2048 bytes (including its own CRLF)
 maximum header block:        8192 bytes (request line + headers + all CRLFs + final CRLF)
 ```
 
-Appending is capped at the header-block limit -- bytes beyond it are
-silently dropped, never buffered, so a connection's HTTP state can never
-grow unbounded. Exceeding either limit before a complete request is found
-produces `400 Bad Request` and stops accumulation; it does not continue
-waiting for more bytes.
+Appending is bounded by the header-block limit. A delivery larger than the
+remaining capacity is not appended and sets terminal `request_overflowed`.
+The runtime rejects that session with `400 Bad Request`, queues its close,
+and never parses the retained prefix as a complete request. Further appends
+after overflow do nothing. A valid request ending exactly at 8192 bytes is
+accepted; incomplete input reaching that limit is rejected. Bytes arriving
+after a response was already committed do not retroactively change it.
 
 ## Responses
 
@@ -163,9 +165,8 @@ own bounded DNS client -- see [docs/dns.md](dns.md) for the `--dns-server`
 option, hostname rules, and exact resolution/retry/failure behavior.
 `--target` must begin with `/` and contain no space, CR, LF, or other
 control byte; validated before any TCP connection is created. As with
-`--active-open`, the peer's MAC must already be in the ARP cache
-(Wirestack sends no ARP requests of its own) and the request fires
-exactly once, as soon as the handshake completes.
+`--active-open`, the runtime resolves an unknown peer through bounded ARP
+requests. The GET fires exactly once, as soon as the handshake completes.
 
 All runtime-mode options (`--active-open`/`--http-get`/
 `--source-port`/`--target`) are parsed and validated by

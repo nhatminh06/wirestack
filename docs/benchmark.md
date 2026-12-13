@@ -3,9 +3,12 @@
 This benchmark measures the `/sack-test` HTTP/1.0 response with a 12,000-byte
 body. The current Python baseline response is 12,102 bytes including headers;
 the C++ response serializer emits the same headers and body. The harness's
-`environment.txt` metadata hard-codes `payload_bytes=12103`, one byte too
-high for the current response. Historical raw evidence is not available here
-to check that run's recorded byte counts. This is a short-transfer latency
+`environment.txt` metadata now derives `payload_bytes` from `bench.py`'s
+exact expected response. Previously it hard-coded 12103, one byte too high.
+A regression compares that metadata and the client's validated record with
+bytes emitted by the C++ serializer. Historical raw evidence is not available
+here to check that run's recorded byte counts; historical results are unchanged.
+This is a short-transfer latency
 and per-transfer goodput benchmark, not a sustained-throughput benchmark.
 The results below are a historical
 October 18, 2026 run, not measurements from the current checkout.

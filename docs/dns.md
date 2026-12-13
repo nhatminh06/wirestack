@@ -259,10 +259,9 @@ to `10.0.0.1:9094` with `Host: wirestack.test:9094`.
   general ephemeral-port allocator.
 - Hostname resolution exists only for the outbound HTTP client's
   destination; nothing else in Wirestack resolves hostnames.
-- The existing ARP/neighbor-resolution limitation is unchanged: sending
-  the DNS query still requires the server's MAC to already be in the
-  ARP cache (learned passively; Wirestack sends no ARP requests of its
-  own), and the same is true of the resolved HTTP destination's MAC
-  once resolution completes.
+- DNS startup resolves the DNS server through bounded ARP requests. The
+  resolved HTTP destination needs its own neighbor resolution. Only replies
+  matching pending resolution state populate the cache; IPv4 traffic does
+  not. Both destinations must be directly reachable without gateway routing.
 - Not a general-purpose resolver, not RFC-complete, not suitable for use
   beyond this local, cooperating, single-server test setup.

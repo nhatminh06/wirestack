@@ -23,19 +23,37 @@ There is no default — both must be given explicitly.
 
 ## Request/reply flow
 
-On a received ARP packet:
+Only a reply to an outstanding resolution can create or replace a cache
+mapping. The Ethernet destination and ARP target IP/MAC must identify the
+local endpoint, the Ethernet source must match the ARP sender MAC, and the
+sender MAC must be nonzero and unicast. The sender IP must have an
+`Incomplete` entry. Unsolicited replies are ignored.
 
-1. the sender IP/MAC is learned into the in-memory `ArpCache` (any valid
-   packet, request or reply — never from a malformed one)
-2. if it's a request, `sender=IP/MAC target=IP` is logged
-3. if the request's target IP matches Wirestack's configured IP, a reply is
-   built (sender = Wirestack's IP/MAC, target = the requester's IP/MAC),
-   wrapped in an Ethernet frame (destination = requester's MAC, source =
-   Wirestack's MAC, EtherType 0x0806), and written back through the TAP
-   device
-4. requests for any other IP produce no reply
+Requests targeting the local IP are answered using the requesting frame's
+address, but their sender fields never populate or refresh the cache. After
+answering a request with a nonzero sender IP, WireStack starts an independent
+ARP resolution if necessary. This prepares neighbor state for later TCP
+retransmissions without trusting request fields as a completed resolution.
+Requests for other IPs receive no reply. IPv4 reception neither creates,
+replaces, nor refreshes mappings, including an existing matching mapping.
 
-Wirestack never initiates a request itself ("who has") — it only answers.
+Outbound active TCP, DNS, and timer-driven TCP sends use the same bounded
+resolution cache. Immediate responses use the received frame's source MAC.
+There is no separate queued-packet buffer in ARP: TCP retains retransmission
+state, and active-open/DNS startup waits for resolution. A timer retry without
+a mapping starts resolution but consumes its existing retry attempt.
+
+The cache holds at most 256 entries by default. Resolved and failed entries
+expire after five minutes. Resolution sends at most three requests, one
+second apart. Pending entries cannot be evicted to make room for another
+resolution. A matching reply completes the pending entry; expiry permits a
+fresh resolution and a changed MAC.
+
+This is an acceptance policy, not authentication. A LAN attacker can forge a
+matching reply during an outstanding resolution, induce bounded resolution
+work through requests, or send forged traffic that receives immediate replies.
+This correction prevents passive cache poisoning from IPv4 and ARP requests;
+it does not eliminate LAN spoofing.
 
 ## Testing
 
@@ -73,9 +91,8 @@ ip neigh show 10.0.0.2 dev wire0
 should show `02:00:00:00:00:02` (state may be `REACHABLE`, `STALE`, or
 `DELAY` depending on timing — the mapping is what matters).
 
-`ping` itself will not receive an Echo Reply — IPv4/ICMP are not
-implemented yet. ARP resolution succeeding and ICMP not responding are both
-expected at this stage.
+`ping` should also receive an ICMP Echo Reply. The capture may include
+WireStack's own ARP request and the host's reply.
 
 To confirm Wirestack does not answer for addresses it doesn't own, request
 another address in the subnet (e.g. `arping -I wire0 10.0.0.99` if
@@ -84,8 +101,13 @@ appears in `tcpdump`.
 
 ## Limitations
 
-- No outbound ARP resolution: Wirestack never sends its own "who has"
-  requests.
-- No cache eviction/aging — entries persist for the process lifetime.
-- No gratuitous ARP handling beyond normal request/reply parsing.
-- Single interface only.
+- No cryptographic neighbor authentication or protection against forged replies
+  that match a pending resolution.
+- No routing table or next-hop gateway selection; single interface only.
+- Gratuitous ARP cannot replace a mapping.
+
+Deterministic cache tests cover expiry, retry bounds, and capacity.
+`test_runtime_security` exercises the actual runtime handlers with captured
+TAP writes, including poisoning attempts, invalid replies, re-resolution, and
+resolved outbound addressing. Real Linux interoperability remains a separate
+qualification step; see [M0 qualification](engineering/m0-qualification.md).

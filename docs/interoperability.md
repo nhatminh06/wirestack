@@ -207,11 +207,9 @@ unshare --user --net --map-root-user -- bash tools/integration/active_open.sh
 | 1 | Active open established | a real Python `accept()` in the client namespace, immediately followed by `close()` with no bytes exchanged; verifies SYN/SYN-ACK/ACK sequence and ack numbers, and that the resulting peer FIN produces neither an unsolicited HTTP response nor a listener-side RST (see below) |
 | 2 | Active open refused | `--active-open` pointed at an unbound port; verifies the client kernel's `RST\|ACK` and that Wirestack does not retransmit the SYN afterward |
 
-Both scenarios prime Wirestack's ARP cache with a single `ping` from the
-client namespace first -- Wirestack never sends an ARP request of its
-own, so `beginConnect` only fires once it has already learned the peer's
-MAC opportunistically from some inbound traffic (see `arp_cache.insert`
-in `handleIpv4`, `src/main.cpp`).
+The harness primes connectivity with a `ping`, but startup also has bounded
+ARP resolution. IPv4 reception does not populate the cache; only validated
+ARP replies to pending requests do. See [ARP](arp.md).
 
 **Cross-layer defect found and fixed**: this harness originally surfaced
 a bug where closing the accepted connection immediately from the
