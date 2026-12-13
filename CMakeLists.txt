@@ -51,6 +51,10 @@ if(WIRESTACK_ENABLE_SANITIZERS OR WIRESTACK_ENABLE_FUZZING)
     target_link_options(wirestack_core PUBLIC -fsanitize=address,undefined)
 endif()
 
+if(WIRESTACK_ENABLE_FUZZING)
+    target_compile_options(wirestack_core PRIVATE -fsanitize=fuzzer-no-link)
+endif()
+
 add_executable(wirestack src/main.cpp)
 target_link_libraries(wirestack PRIVATE wirestack_core)
 
